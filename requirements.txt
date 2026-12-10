@@ -1,0 +1,7 @@
+faster-whisper
+sounddevice
+numpy
+pystray
+pillow
+pyperclip
+pyserial

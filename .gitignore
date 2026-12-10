@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+logs/
+config.json
+*.wav
+!firmware/markers/*.wav
+# Contain Teenage Engineering's script or your own mic files: never commit
+build/
+mic_backup/
+fxmic.py
