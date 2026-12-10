@@ -1,0 +1,290 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Roger Beep demo</title>
+<!-- Source of demo.gif. Open in a browser to preview; render with docs/render_demo.py -->
+<style>html,body{margin:0;background:#17181c}canvas{display:block}</style>
+<canvas id="c" width="1200" height="675"></canvas>
+<script>
+const W = 1200, H = 675, DUR = 28;
+const g = document.getElementById('c').getContext('2d');
+const INK = '#17181c', PAPER = '#f4f1ea', ORANGE = '#ff4b16', PEACH = '#ff9a66', GREY = '#9aa2a8', YELLOW = '#ffd23f',
+      GREEN = '#3ddc84', BLUE = '#6f8cff', TERM = '#1f2127', DIM = '#858b96';
+const UI = 'Bahnschrift, "DIN Alternate", sans-serif', MONO = '"Cascadia Mono", Consolas, monospace';
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, d) => clamp((t - a) / d);
+const out = x => 1 - Math.pow(1 - x, 3);
+const inOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const back = x => x <= 0 ? 0 : x >= 1 ? 1 : 1 + 2.4 * Math.pow(x - 1, 3) + 1.4 * Math.pow(x - 1, 2);
+const pulse = (t, a, b, d = .1) => out(prog(t, a, d)) * (1 - out(prog(t, b, d)));
+const within = (t, a, b) => t >= a && t < b;
+
+// ---- timeline -------------------------------------------------------------
+const MIC = { x: 250, y: 275 };
+const AT = { handle: [105, 230], mic: [250, 275], orange: [378, 160], white: [378, 238], grey: [378, 372], term: [810, 520] };
+const floods = [[2.5, PEACH, 'handle'], [8, YELLOW, 'mic'], [11.4, PEACH, 'orange'], [13.2, PAPER, 'white'],
+  [15.7, GREY, 'grey'], [20.35, GREEN, 'term'], [23.8, BLUE, 'handle'], [27, INK, 'term']];
+const squeezes = [[2.95, 6.3], [8.45, 10.9], [21.1, 22.15], [25.1, 25.5]];
+const voices = [[3.25, 4.35], [5.05, 6.05], [8.65, 9.75], [21.25, 22]];
+const presses = { orange: [[11.4, 11.6]], white: [[13.2, 13.4], [14.4, 14.6]], grey: [[17, 17.2], [19.1, 20.05]] };
+const TRAVEL = .45;
+const beeps = [[.6, ORANGE], [6.35, PAPER], [10.1, ORANGE], [11.5, PAPER], [13.3, ORANGE], [14.5, ORANGE], [17.1, PAPER],
+  [19.8, PAPER], [19.95, PAPER], [22.2, PAPER], [25.55, PAPER]];
+const heads = [
+  [2.6, 'Squeeze. Talk. Let go.', 'Your words land in the terminal'],
+  [8.1, 'Shake to cancel', 'Changed your mind? Nothing gets pasted'],
+  [11.4, 'Orange: go left', 'Through tmux windows or terminal tabs'],
+  [13.2, 'White: go right', 'Through tmux windows or terminal tabs'],
+  [15.8, 'Grey: interrupt', 'Sends Escape, so Claude stops right there'],
+  [18.7, 'Hold grey: auto-submit', 'Messages send themselves when you let go'],
+  [23.9, 'Quick squeeze: come back', 'Brings your terminal to the front'],
+  [27, '', '']];
+
+// ---- helpers --------------------------------------------------------------
+function rr(x, y, w, h, r, fill, stroke, lw = 5) {
+  g.beginPath(); g.roundRect(x, y, w, h, r);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+}
+function text(s, x, y, size, color, font = UI, weight = 700, align = 'left') {
+  g.font = `${weight} ${size}px ${font}`; g.textAlign = align; g.textBaseline = 'alphabetic';
+  g.fillStyle = color; g.fillText(s, x, y);
+}
+function currentBg(t) { let c = INK; for (const [a, col] of floods) if (t >= a + .3) c = col; return c; }
+
+function background(t) {
+  g.fillStyle = INK; g.fillRect(0, 0, W, H);
+  for (const [a, col, from] of floods) {
+    const p = prog(t, a, .6); if (!p) continue;
+    g.fillStyle = col;
+    if (p >= 1) { g.fillRect(0, 0, W, H); continue; }
+    g.beginPath(); g.arc(...AT[from], inOut(p) * 1250, 0, 7); g.fill();
+  }
+}
+
+// ---- cable: voice is a slow wave, a beep is a tight fast burst -------------
+const cable = (() => {
+  const bez = (p, u) => { const v = 1 - u; return [0, 1].map(i => v*v*v*p[0][i] + 3*v*v*u*p[1][i] + 3*v*u*u*p[2][i] + u*u*u*p[3][i]); };
+  const A = [[200, 512], [200, 655], [380, 640], [530, 608]], B = [[530, 608], [680, 576], [810, 640], [810, 526]];
+  const raw = []; for (const s of [A, B]) for (let i = 0; i <= 200; i++) raw.push(bez(s, i / 200));
+  const d = [0]; for (let i = 1; i < raw.length; i++) d.push(d[i-1] + Math.hypot(raw[i][0]-raw[i-1][0], raw[i][1]-raw[i-1][1]));
+  const L = d[d.length - 1], pts = []; let j = 0;
+  for (let k = 0; k <= 420; k++) {
+    const s = L * k / 420; while (j < d.length - 2 && d[j+1] < s) j++;
+    const f = (s - d[j]) / (d[j+1] - d[j] || 1); pts.push([0, 1].map(i => raw[j][i] + f * (raw[j+1][i] - raw[j][i])));
+  }
+  return pts.map((p, i) => { const a = pts[Math.max(0, i-1)], b = pts[Math.min(420, i+1)], n = Math.hypot(b[0]-a[0], b[1]-a[1]) || 1;
+    return { x: p[0], y: p[1], nx: -(b[1]-a[1]) / n, ny: (b[0]-a[0]) / n, u: i / 420 }; });
+})();
+const voiceAt = t => Math.max(0, ...voices.map(([a, b]) => pulse(t, a, b, .12)));
+const loud = t => voiceAt(t) * (.55 + .45 * Math.abs(Math.sin(t * 7.3) * Math.cos(t * 3.1)));
+
+function drawCable(t, dx, dy) {
+  const ends = u => Math.sin(Math.PI * clamp(u * 1.0)) ** .5;
+  const P = cable.map(c => {
+    let d = loud(t - c.u * .35) * 19 * Math.sin(c.u * 34 - t * 19);
+    for (const [a] of beeps) {
+      const s = (t - a) / TRAVEL; if (s < -.1 || s > 1.15) continue;
+      d += 36 * Math.exp(-(((c.u - s) / .062) ** 2)) * Math.sin(c.u * 232);
+    }
+    d *= ends(c.u);
+    return [c.x + c.nx * d + dx * (1 - c.u) ** 6, c.y + c.ny * d + dy * (1 - c.u) ** 6, c.u];
+  });
+  const line = (pts, color, w) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+    g.strokeStyle = color; g.lineWidth = w; g.lineJoin = g.lineCap = 'round'; g.stroke(); };
+  const gaps = beeps.map(([a]) => (t - a) / TRAVEL).filter(s => s > -.1 && s < 1.15);
+  let run = []; const runs = [run];              // plain cable everywhere except under a burst
+  for (const p of P) { if (gaps.some(s => Math.abs(p[2] - s) < .13)) { if (run.length) runs.push(run = []); } else run.push(p); }
+  for (const r of runs) if (r.length > 1) line(r, INK, 17);
+  for (const r of runs) if (r.length > 1) line(r, '#c9ccce', 8);
+  for (const [a, col] of beeps) {
+    const s = (t - a) / TRAVEL; if (s < -.05 || s > 1.05) continue;
+    const seg = P.filter(p => Math.abs(p[2] - s) < .14); if (seg.length > 2) { line(seg, INK, 13); line(seg, col, 6); }
+  }
+}
+
+// ---- the mic ----------------------------------------------------------------
+function arrow(x, y, dir, color) {  // dir 1 = points right
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x - dir * 24, y - 19); g.lineTo(x - dir * 24, y - 7); g.lineTo(x - dir * 50, y - 7);
+  g.lineTo(x - dir * 50, y + 7); g.lineTo(x - dir * 24, y + 7); g.lineTo(x - dir * 24, y + 19); g.closePath();
+  g.fillStyle = color; g.fill();
+}
+function drawMic(t) {
+  const sq = Math.max(0, ...squeezes.map(([a, b]) => pulse(t, a, b, .14)));
+  const sh = pulse(t, 9.55, 10.45, .12), shx = sh * 26 * Math.sin(t * 38), rot = sh * .13 * Math.sin(t * 38 + .6);
+  // keep the cable attached to the strain relief while the mic turns
+  drawCable(t, shx - 50 * Math.cos(rot) - 237 * Math.sin(rot) + 50, -50 * Math.sin(rot) + 237 * Math.cos(rot) - 237);
+  const fg = currentBg(t) === INK ? PAPER : INK;
+  g.save(); g.translate(MIC.x + shx, MIC.y); g.rotate(rot);
+
+  // strain relief
+  for (let i = 0; i < 4; i++) rr(-65, 188 + i * 14, 30, 9, 3, '#7d8388', INK, 4);
+  rr(-57, 180, 14, 62, 3, '#7d8388', INK, 4);
+
+  // handle, hinged at its lower end
+  const k = 1 - .74 * sq;
+  g.beginPath(); g.moveTo(-108, -133); g.lineTo(-115 - 54 * k, -118 + 4 * (1 - k)); g.lineTo(-120, 62); g.lineTo(-118, 84); g.lineTo(-108, 84); g.closePath();
+  g.fillStyle = ORANGE; g.fill(); g.strokeStyle = INK; g.lineWidth = 6; g.lineJoin = 'round'; g.stroke();
+
+  // buttons
+  const spots = { orange: [-115, ORANGE], white: [-37, '#ffffff'], grey: [97, '#a7adb2'] };
+  for (const [n, [y, col]] of Object.entries(spots)) {
+    const p = Math.max(0, ...presses[n].map(([a, b]) => pulse(t, a - .08, b, .08)));
+    rr(106 - 14 * p, y - 18, 30, 36, 6, col, INK, 6);
+  }
+
+  // body
+  rr(-115, -180, 230, 362, 8, PAPER, INK, 6);
+  g.beginPath(); g.roundRect(-112, -177, 224, 196, [5, 5, 0, 0]); g.fillStyle = '#70767b'; g.fill();
+  g.fillStyle = INK; g.fillRect(-112, 18, 224, 5);
+  for (const [x, y] of [[-94, 43], [94, 43], [-94, 162], [94, 162]]) { g.beginPath(); g.arc(x, y, 8, 0, 7); g.strokeStyle = '#d2cec5'; g.lineWidth = 2.5; g.stroke(); }
+  // grille: holes open in rings as you speak
+  for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) {
+    const x = -97 + c * 17, y = -162 + r * 18, d = Math.hypot(x + 20, y + 81) / 110;
+    const v = loud(t - d * .18) * (.5 + .5 * Math.sin(d * 9 - t * 22));
+    g.beginPath(); g.arc(x, y, 5.2 + 3 * v, 0, 7); g.fillStyle = v > .34 ? YELLOW : '#22252a'; g.fill();
+  }
+  for (const y of [-162, -74]) { rr(80, y - 6, 18, 72, 9, '#555b60'); for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(89, y + 5 + i * 16.5, 4.6, 0, 7); g.fillStyle = '#b3b8bc'; g.fill(); } }
+  // the mark: a wave that ends in a beep
+  g.beginPath(); for (let i = 0; i <= 120; i++) { const u = i / 120, x = -70 + u * 140;
+    const y = 103 + (u < .62 ? 17 * Math.sin(u * 20) * Math.sin(Math.PI * u / .62) : u > .72 ? 23 * Math.sin(u * 84) * Math.sin(Math.PI * (u - .72) / .28) : 0);
+    i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  g.strokeStyle = INK; g.lineWidth = 4; g.lineJoin = g.lineCap = 'round'; g.stroke();
+  g.restore();
+
+  // pointers
+  for (const [a, b] of squeezes) if (within(t, a - .3, b + .12)) {
+    const p = pulse(t, a, b, .14), inn = back(prog(t, a - .3, .25));
+    arrow(62 + 38 * p - 40 * (1 - inn) + shx, 178, 1, fg);
+  }
+  for (const [n, list] of Object.entries(presses)) for (const [a, b] of list) if (within(t, a - .3, b + .25)) {
+    const p = pulse(t, a - .08, b, .08), inn = back(prog(t, a - .3, .22));
+    if (n === 'grey' && b - a > .5) {
+      const q = prog(t, a, .7), [x, y] = [372, AT.grey[1]];
+      g.lineWidth = 11; g.lineCap = 'round'; g.strokeStyle = 'rgba(23,24,28,.2)'; g.beginPath(); g.arc(x, y, 43, 0, 7); g.stroke();
+      if (q) { g.strokeStyle = INK; g.beginPath(); g.arc(x, y, 43, -Math.PI / 2, -Math.PI / 2 + q * 2 * Math.PI); g.stroke(); }
+    } else arrow(402 - 12 * p + 34 * (1 - inn), AT[n][1], -1, fg);
+  }
+  // shake marks
+  if (sh > .05) { g.strokeStyle = INK; g.lineWidth = 8; g.lineCap = 'round';
+    for (const s of [-1, 1]) for (const i of [0, 1]) { g.beginPath(); g.arc(250, 270, 184 + i * 22, (s < 0 ? Math.PI : 0) - .16 + i * .05, (s < 0 ? Math.PI : 0) + .16 - i * .05); g.stroke(); } }
+}
+
+// ---- headline -----------------------------------------------------------------
+function headline(t) {
+  for (let i = 0; i < heads.length; i++) {
+    const [a, h, s] = heads[i], end = heads[i + 1] ? heads[i + 1][0] : 99;
+    if (!h || !within(t, a, end + .2)) continue;
+    const p = out(prog(t, a + .12, .35)), q = out(prog(t, end, .18));
+    g.save(); g.beginPath(); g.rect(470, 34, 720, 70); g.clip(); text(h, 478, 88 + 74 * (1 - p) - 76 * q, 58, INK); g.restore();
+    let sub = s; if (i === 0 && within(t, 4.4, 5.2)) sub = 'Pause as long as you like';
+    const p2 = out(prog(t, a + .22, .35));
+    g.save(); g.beginPath(); g.rect(470, 108, 720, 46); g.clip(); text(sub, 480, 139 + 46 * (1 - p2) - 48 * q, 28, INK, UI, 500); g.restore();
+  }
+}
+
+// ---- terminal -------------------------------------------------------------------
+const TX = 480, TY = 178, TW = 660, TH = 350;
+const TABS = ['website', 'api', 'server'];
+function tabPos(t) {
+  const moves = [[11.95, 1, 0], [13.75, 0, 1], [14.95, 1, 2], [15.75, 2, 1]]; let p = 1;
+  for (const [a, from, to] of moves) if (t >= a) p = from + (to - from) * out(prog(t, a, .28));
+  return p;
+}
+const spin = t => '|/-\\'[Math.floor(t * 8) % 4];
+function prompt(y, s, t, sel = 0) {
+  g.font = `400 25px ${MONO}`;
+  const w = g.measureText(s).width;
+  if (sel > 0) { g.globalAlpha = sel; g.fillStyle = ORANGE; g.fillRect(TX + 56, y - 25, w + 8, 35); g.globalAlpha = 1; }
+  text('>', TX + 28, y, 25, ORANGE, MONO, 700); text(s, TX + 60, y, 25, PAPER, MONO, 400);
+  if (Math.floor(t * 2) % 2 === 0 || sel > 0) { g.fillStyle = PAPER; g.fillRect(TX + 62 + w, y - 22, 13, 28); }
+}
+function page(i, t) {   // contents of one tab, drawn at the terminal's origin
+  const y = TY + 108, L = (s, n, c = DIM) => text(s, TX + 28, y + n * 38, 25, c, MONO, 400);
+  if (i === 0) { L('Homepage rebuilt', 0, PAPER); L('3 files changed', 1); prompt(y + 190, '', t); return; }
+  if (i === 2) { L('you@server:~$ uptime', 0, PAPER); L('up 42 days', 1); L('you@server:~$', 2, PAPER);
+    g.fillStyle = GREEN; g.fillRect(TX + 3, TY + TH - 39, TW - 6, 33); text('[tmux] 0:logs 1:web*', TX + 24, TY + TH - 15, 21, INK, MONO, 700); return; }
+  if (within(t, 15.7, 18.75)) {
+    L('> rewrite the whole app', 0, DIM);
+    if (t < 17.55) { L(`${spin(t)} Working... editing file ${Math.floor((t - 15.7) * 9) + 12} of 480`, 1.3, YELLOW); L('esc to interrupt', 2.3); }
+    else { L('Interrupted', 1.3, '#ff7a5c'); L('What should I do instead?', 2.3, PAPER); }
+    prompt(y + 190, '', t); return;
+  }
+  const said = 'fix the login bug, then run the tests';
+  if (t < 8.1) { L('128 tests passing', 0); L('Ready when you are', 1); prompt(y + 190, t >= 6.82 ? said : '', t, t >= 6.82 ? 1 - out(prog(t, 6.95, .5)) : 0); return; }
+  if (t >= 18.7 && t < 27.6) {
+    const s = 'ship it', sent = t >= 22.95, m = out(prog(t, 22.95, .3));
+    if (sent) { text('> ' + s, TX + 28, y + 190 - 190 * m, 25, PAPER, MONO, 700); if (t > 23.2) L(t < 24.9 ? `${spin(t)} Working...` : 'Shipped.', 1.3, t < 24.9 ? YELLOW : GREEN); }
+    else { L('128 tests passing', 0); L('Ready when you are', 1); }
+    prompt(y + 190, !sent && t >= 22.67 ? s : '', t, !sent && t >= 22.67 ? 1 : 0); return;
+  }
+  L('128 tests passing', 0); L('Ready when you are', 1); prompt(y + 190, '', t);
+}
+function toast(t, a, b, s, bg, fg) {
+  if (!within(t, a, b + .2)) return;
+  const p = back(prog(t, a, .3)), q = out(prog(t, b, .18));
+  g.font = `700 27px ${UI}`; const w = g.measureText(s).width + 60, x = TX + TW / 2, y = TY + 212 + 40 * (1 - p);
+  g.save(); g.globalAlpha = clamp(p * 2) * (1 - q); rr(x - w / 2, y - 30, w, 60, 30, bg, PAPER, 4); text(s, x, y + 10, 27, fg, UI, 700, 'center'); g.restore();
+}
+function terminal(t) {
+  const inn = t < 14 ? back(prog(t, 2.6, .5)) : 1 - inOut(prog(t, 26.95, .35));
+  if (inn <= 0) return;
+  // every beep that arrives gives the window a knock
+  let knock = 0; for (const [a] of beeps.slice(1)) { const s = t - a - TRAVEL; if (s > 0 && s < .35) knock += -9 * Math.exp(-s * 11) * Math.cos(s * 32); }
+  const front = back(prog(t, 26, .4)), behind = t >= 23.8 && t < 26;
+  g.save(); g.translate(0, knock + (1 - inn) * 560);
+  const win = () => {
+    const sc = t >= 23.8 ? 1 - .06 * out(prog(t, 24.1, .3)) * (1 - front) : 1;
+    g.save(); g.translate(TX + TW / 2, TY + TH); g.scale(sc, sc); g.translate(-TX - TW / 2, -TY - TH);
+    rr(TX, TY, TW, TH, 16, TERM, INK, 6);
+    g.save(); g.beginPath(); g.roundRect(TX + 3, TY + 3, TW - 6, TH - 6, 13); g.clip();
+    g.fillStyle = '#343842'; g.fillRect(TX, TY, TW, 54);
+    const pos = tabPos(t), tw = 170;
+    rr(TX + 16 + pos * tw, TY + 11, tw - 8, 60, 10, TERM);
+    TABS.forEach((n, i) => text(n, TX + 16 + i * tw + (tw - 8) / 2, TY + 39, 23, Math.abs(pos - i) < .5 ? PAPER : '#a3a8b3', UI, 600, 'center'));
+    g.beginPath(); g.rect(TX, TY + 54, TW, TH); g.clip();
+    for (let i = 0; i < 3; i++) if (Math.abs(i - pos) < 1) { g.save(); g.translate((i - pos) * TW, 0); page(i, t); g.restore(); }
+    g.restore();
+    toast(t, 10.58, 11.35, 'Recording canceled', '#c93a2b', PAPER);
+    toast(t, 20.42, 21.5, 'Auto-submit: ON', '#1f7a43', PAPER);
+    g.restore();
+  };
+  const browser = () => {
+    const p = back(prog(t, 24.05, .4)); if (p <= 0 || t > 27.4) return;
+    const x = TX + 70 - 34 * front, y = TY + 34 + (1 - p) * 420 - 8 * front, w = 560, h = 290;
+    rr(x, y, w, h, 16, PAPER, INK, 6); g.fillStyle = '#dcd8ce'; g.beginPath(); g.roundRect(x + 3, y + 3, w - 6, 48, [13, 13, 0, 0]); g.fill();
+    rr(x + 24, y + 13, 330, 28, 14, '#ffffff'); text('cat videos', x + 42, y + 34, 20, '#6b6f76', UI, 500);
+    rr(x + 24, y + 72, 240, 150, 10, YELLOW); rr(x + 290, y + 72, 240, 150, 10, '#ff9d7d');
+    for (const [cx, e] of [[x + 144, 0], [x + 410, 1]]) {
+      const cy = y + 156; g.fillStyle = INK; g.beginPath(); g.arc(cx, cy, 40, 0, 7); g.fill();
+      for (const s of [-1, 1]) { g.beginPath(); g.moveTo(cx + s * 38, cy - 10); g.lineTo(cx + s * 34, cy - 58); g.lineTo(cx + s * 6, cy - 36); g.fill();
+        g.fillStyle = PAPER; g.beginPath(); g.ellipse(cx + s * 15, cy - 4, 8, e ? 9 : 3, 0, 0, 7); g.fill(); g.fillStyle = INK; }
+    }
+    rr(x + 24, y + 238, 190, 16, 8, '#cbc6ba'); rr(x + 290, y + 238, 150, 16, 8, '#cbc6ba');
+  };
+  if (behind) { win(); browser(); } else { browser(); win(); }
+  rr(792, 514, 36, 32, 6, '#7d8388', INK, 6);
+  g.restore();
+}
+
+// ---- title ------------------------------------------------------------------------
+function title(t) {
+  const tt = t > 14 ? t - DUR : t;            // the end of the loop runs into its start
+  const inn = out(prog(tt, -.75, .5)), gone = inOut(prog(tt, 2.3, .35));
+  if (inn <= 0 || gone >= 1) return;
+  g.save(); g.beginPath(); g.rect(440, 0, 760, H); g.clip(); g.translate(0, -560 * gone + 80 * (1 - inn)); g.globalAlpha = inn;
+  text('ROGER', 474, 238, 172, PAPER);
+  let x = 474; [...'BEEP'].forEach((c, i) => {
+    const s = tt - 1.05 - i * .07, hop = s > 0 && s < .5 ? Math.sin(Math.PI * s / .5) * 30 * (1 - s) : 0;
+    text(c, x, 404 - hop, 172, ORANGE); x += g.measureText(c).width; });
+  text('Squeeze-to-talk for your terminal, on Windows', 480, 466, 30, PAPER, UI, 500);
+  g.restore();
+}
+
+function draw(t) {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  background(t); title(t); terminal(t); drawMic(t); headline(t);
+}
+window.DUR = DUR; window.draw = draw;
+if (!location.hash.includes('render')) { const t0 = performance.now(); (function f() { draw((performance.now() - t0) / 1000 % DUR); requestAnimationFrame(f); })(); }
+</script>

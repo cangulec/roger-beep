@@ -2,6 +2,8 @@
 
 **Squeeze-to-talk dictation for Claude Code on Windows, with a Teenage Engineering EP-2350 mic.**
 
+![Animation of the mic's controls: squeeze and talk to paste text into the terminal, shake to cancel, orange and white to move between tabs, grey to interrupt, hold grey for auto-submit, quick squeeze to bring the terminal back](docs/demo.gif)
+
 Squeeze, talk, let go: your words are transcribed on your own PC and pasted into the
 terminal. The mic's buttons switch tmux windows and terminal tabs, and interrupt Claude.
 
